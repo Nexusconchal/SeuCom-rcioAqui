@@ -34,6 +34,7 @@ from account_recovery import register_recovery, mail_ready
 from reliability import register_reliability
 from inbox_context import register_inbox_context
 from inbox_service import install_dispatcher
+from disk_backup import install_backups
 from credit import register_credit
 from delivery_map import register_delivery_map
 from shipping import register_shipping, postal_fee
@@ -1877,6 +1878,7 @@ def create_app(test_config=None):
         click.echo("Senha redefinida.")
 
     install_dispatcher(app)
+    install_backups(app)
     return app
 
 

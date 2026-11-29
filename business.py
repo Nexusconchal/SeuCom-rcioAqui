@@ -10,8 +10,9 @@ from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 import click
-from flask import abort, g, jsonify, request, session, has_request_context
+from flask import abort, g, jsonify, request, send_file, session, has_request_context
 
+import disk_backup
 import reports
 from operations import receipt_state
 from merchandising import local_time
@@ -215,6 +216,24 @@ def register_business(app, helpers):
                        'photos':h.one("SELECT COUNT(*) FROM products WHERE store_id=? AND active=1 AND image!=''",(g.store['id'],))[0],
                        'costs':h.one('SELECT COUNT(*) FROM products WHERE store_id=? AND active=1 AND unit_cost IS NOT NULL',(g.store['id'],))[0],
                        'address':bool(g.store['address']), 'phone':bool(g.store['phone']), 'open':bool(g.store['open'])})
+
+    # Cópia de segurança (banco no disco): situação das cópias diárias e download de um .zip agora.
+    @app.get('/api/platform/backup/info')
+    @platform
+    def platform_backup_info():
+        return jsonify(disk_backup.info(app.config))
+
+    @app.get('/api/platform/backup')
+    @platform
+    def platform_backup_download():
+        if not disk_backup.enabled(app.config):
+            abort(404, description='A cópia pelo painel só existe com o banco no disco do servidor.')
+        archive = disk_backup.build_zip(app.config)
+        audit('platform.backup', archive.name)
+        response = send_file(archive, mimetype='application/zip', as_attachment=True, download_name=archive.name, max_age=0)
+        response.headers['Cache-Control'] = 'no-store'
+        response.call_on_close(lambda: archive.unlink(missing_ok=True))
+        return response
 
     @app.get('/api/platform/summary')
     @platform

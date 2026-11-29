@@ -13,7 +13,7 @@ function periods(){
 function bindPeriods(run){$$('[data-days]').forEach(b=>b.onclick=()=>{period=Number(b.dataset.days);run();});}
 function table(headers,rows){return '<p class="table-hint">Arraste para o lado para ver todas as colunas.</p><div class="table-wrap" tabindex="0" aria-label="Tabela com rolagem horizontal"><table><thead><tr>'+headers.map(h=>'<th>'+h+'</th>').join('')+'</tr></thead><tbody>'+rows.join('')+'</tbody></table></div>';}
 function row(values){return '<tr>'+values.map(v=>'<td>'+v+'</td>').join('')+'</tr>';}
-const auditLabel = action => ({'order.costs':'Custos de pedido atualizados','store.plan':'Contrato de loja atualizado','ledger.receipt':'Recebimento registrado','ledger.expense':'Despesa registrada','ledger.void':'Lançamento anulado','key.create':'Chave de integração criada','key.revoke':'Chave de integração revogada','store.block':'Loja bloqueada','auth.admin_login':'Entrada na Central do Dono','key.rename':'Chave de integração renomeada','key.rotate':'Chave de integração trocada','key.delete':'Chave de integração excluída','store.unblock':'Loja desbloqueada','notice.create':'Aviso publicado para os lojistas','notice.toggle':'Aviso ativado ou desativado'}[action] || 'Alteração administrativa');
+const auditLabel = action => ({'platform.backup':'Cópia de segurança baixada','order.costs':'Custos de pedido atualizados','store.plan':'Contrato de loja atualizado','ledger.receipt':'Recebimento registrado','ledger.expense':'Despesa registrada','ledger.void':'Lançamento anulado','key.create':'Chave de integração criada','key.revoke':'Chave de integração revogada','store.block':'Loja bloqueada','auth.admin_login':'Entrada na Central do Dono','key.rename':'Chave de integração renomeada','key.rotate':'Chave de integração trocada','key.delete':'Chave de integração excluída','store.unblock':'Loja desbloqueada','notice.create':'Aviso publicado para os lojistas','notice.toggle':'Aviso ativado ou desativado'}[action] || 'Alteração administrativa');
 
 export async function managementView(tab,root){
   if(tab==='finance')await financePage(root);
@@ -290,6 +290,16 @@ async function summaryView(root,draw){
   }catch(err){toast(err.message);}finally{e.target.disabled=false;}};
   $('#billing-sync').onclick=async()=>{try{const r=await api('/api/platform/billing/sync',{method:'POST'});toast(r.synced+' assinatura(s) conferida(s).');draw();}catch(e){toast(e.message);}};
   $$('[data-filter]').forEach(b=>b.onclick=()=>{storeFilter=b.dataset.filter;$$('[data-filter]').forEach(c=>c.classList.toggle('active',c===b));stores();});
+  backupPanel(root);
+}
+
+// Cópia de segurança: o banco fica no disco do servidor, com uma cópia automática por dia; aqui o dono baixa
+// um .zip (banco + fotos) para guardar fora do servidor.
+async function backupPanel(root){
+  let b;try{b=await api('/api/platform/backup/info');}catch{return;}
+  if(!b.enabled||!root.isConnected)return;
+  const last=b.last?date(b.last.at)+' ('+Math.max(1,Math.round(b.last.size/1024))+' KB)':'ainda nenhuma (sai na primeira hora)';
+  root.insertAdjacentHTML('beforeend','<section class="panel" id="backup-panel"><div class="section-heading"><div><h2>Cópia de segurança</h2><p class="muted">O site guarda sozinho uma cópia do banco por dia no disco do servidor (as últimas '+b.keep+'). De vez em quando, baixe e guarde no computador ou no Drive: se o servidor tiver problema, é com ela que tudo volta.</p></div><a class="btn" href="/api/platform/backup" download>Baixar cópia agora</a></div><p class="muted">Última cópia automática: '+esc(last)+' • '+b.count+' guardadas • espaço livre no disco: '+Math.round(b.free/1048576)+' MB</p></section>');
 }
 
 function blockDialog(s,done){
