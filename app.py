@@ -127,14 +127,17 @@ def store_status(store, moment=None):
 def create_app(test_config=None):
     app = Flask(__name__, static_folder="static")
     production = os.getenv("APP_ENV") == "production"
+    # DATA_ON_DISK=1: banco (SQLite) e fotos ficam no disco do servidor (/data no Render), sem Supabase.
+    # DATABASE_URL e STORAGE_* podem continuar cadastrados: são ignorados (voltar = tirar a chave).
+    on_disk = os.getenv("DATA_ON_DISK") == "1"
     key = os.getenv("SECRET_KEY", "")
     if production and len(key) < 32:
         raise RuntimeError("SECRET_KEY precisa ter ao menos 32 caracteres em produção.")
     app.config.update(
         SECRET_KEY=key or secrets.token_hex(32), DATABASE_PATH=os.getenv("DATABASE_PATH", str(BASE / "instance" / "seucomercio.sqlite3")),
-        DATABASE_URL=os.getenv("DATABASE_URL", ""), DATABASE_SCHEMA=os.getenv("DATABASE_SCHEMA", "seucomercio"),
+        DATABASE_URL="" if on_disk else os.getenv("DATABASE_URL", ""), DATABASE_SCHEMA=os.getenv("DATABASE_SCHEMA", "seucomercio"),
         DATABASE_SSLMODE=os.getenv('DATABASE_SSLMODE','require' if production else ''),
-        STORAGE_UPLOAD_URL=os.getenv("STORAGE_UPLOAD_URL", ""), STORAGE_UPLOAD_TOKEN=os.getenv("STORAGE_UPLOAD_TOKEN", ""),
+        STORAGE_UPLOAD_URL="" if on_disk else os.getenv("STORAGE_UPLOAD_URL", ""), STORAGE_UPLOAD_TOKEN=os.getenv("STORAGE_UPLOAD_TOKEN", ""),
         STORAGE_PUBLIC_URL=os.getenv("STORAGE_PUBLIC_URL", ""), TRIAL_DAYS=int(os.getenv("TRIAL_DAYS", "1")),
         MP_PLATFORM_ACCESS_TOKEN=os.getenv("MP_PLATFORM_ACCESS_TOKEN", ""), PLAN_PRICE=int(os.getenv("PLAN_PRICE_CENTS", "5999")),
         PLAN_FREE_MONTHS=int(os.getenv("PLAN_FREE_MONTHS", "1")),
@@ -163,8 +166,11 @@ def create_app(test_config=None):
         app.config["TRUSTED_HOSTS"] = [h.strip() for h in hosts.split(",") if h.strip()]
     if os.getenv("TRUST_PROXY") == "1":
         app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=0, x_port=0)
-    if production and os.getenv("RENDER") and not app.config["DATABASE_URL"]:
-        raise RuntimeError("Render exige DATABASE_URL para preservar os dados.")
+    if production and os.getenv("RENDER") and not app.config["DATABASE_URL"] and not on_disk:
+        raise RuntimeError("Render exige DATABASE_URL (ou DATA_ON_DISK=1 com disco) para preservar os dados.")
+    if on_disk and os.getenv("RENDER") and not os.path.ismount(Path(app.config["DATABASE_PATH"]).parent):
+        # Sem o disco montado, o banco ficaria no armazenamento temporário e sumiria no próximo deploy.
+        raise RuntimeError("DATA_ON_DISK=1 exige o disco do Render montado na pasta do banco.")
     Path(app.config["UPLOAD_DIR"]).mkdir(parents=True, exist_ok=True)
     initialize(app.config)
     app.extensions.setdefault("mercadopago", MercadoPago())
