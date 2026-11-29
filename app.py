@@ -459,7 +459,8 @@ def create_app(test_config=None):
         value['remaining_amount']=max(0,order['total']-value['received_amount'])
         counts=getattr(g,'customer_counts',None)
         if counts is not None:value['customer_orders']=counts.get(order['phone'],0)
-        value["items"] = rows("SELECT id,name,product_id,quantity,unit_price,unit_cost,extras,notes,production_sector,kitchen_state,suggested_by,suggested_by_name FROM order_items WHERE order_id=?", (order["id"],))
+        pre = getattr(g, 'order_prefetch', None)
+        value["items"] = [dict(i) for i in pre['items'].get(order['id'], [])] if pre is not None else rows("SELECT id,name,product_id,quantity,unit_price,unit_cost,extras,notes,production_sector,kitchen_state,suggested_by,suggested_by_name FROM order_items WHERE order_id=?", (order["id"],))
         for item in value["items"]:
             item["extras"] = json.loads(item["extras"])
             item["extras"] = [{k:v for k,v in x.items() if k!='unit_cost'} for x in item["extras"]]
@@ -470,7 +471,7 @@ def create_app(test_config=None):
                 item.pop("id", None)
                 item.pop("production_sector",None)
                 item.pop("kitchen_state",None)
-        value["events"] = rows("SELECT status,created_at FROM order_events WHERE order_id=? ORDER BY id", (order["id"],))
+        value["events"] = [dict(e) for e in pre['events'].get(order['id'], [])] if pre is not None else rows("SELECT status,created_at FROM order_events WHERE order_id=? ORDER BY id", (order["id"],))
         value["status_label"] = LABELS[value["status"]]
         motoja = json.loads(value.get("motoja_info") or "{}")
         value["motoja"] = {**motoja, "status": value.get("motoja_status", ""), "label": MOTOJA_LABEL.get(value.get("motoja_status", ""), "")}
@@ -478,13 +479,41 @@ def create_app(test_config=None):
         if private:
             if order["payment"] in ("pix_online","card_online"):
                 value["online_payment"]=app.extensions["online_state"](order)
-            value["driver_name"] = (one("SELECT name FROM drivers WHERE id=?", (value["driver_id"],)) or {"name": ""})["name"]
+            value["driver_name"] = pre['drivers'].get(value["driver_id"], "") if pre is not None else (one("SELECT name FROM drivers WHERE id=?", (value["driver_id"],)) or {"name": ""})["name"]
         else:
             value = {k: value[k] for k in ("number", "mode", "zone", "scheduled_for", "rating", "motoboy", "tracking_url", "payment", "subtotal", "discount", "delivery_fee",
                 "total", "paid", "received_amount", "remaining_amount", "cashback_discount", "cashback_earned", "status", "status_label", "items", "events", "created_at")}
         for key in ("tracking_hash", "payload_hash", "idempotency_key", "motoja_info", "payer_email"):
             value.pop(key, None)
         return value
+
+    def prefetch_orders(found):
+        """Itens, andamento e entregador de uma lista de pedidos em poucas consultas (antes eram 3 por pedido).
+        O painel recarrega a lista a cada poucos segundos, então isso pesa na cota de dados do banco."""
+        items, events, drivers = {}, {}, {}
+        ids = [o["id"] for o in found]
+        for start in range(0, len(ids), 200):
+            chunk = tuple(ids[start:start + 200])
+            marks = ",".join("?" * len(chunk))
+            for r in rows(f"SELECT order_id,id,name,product_id,quantity,unit_price,unit_cost,extras,notes,production_sector,kitchen_state,suggested_by,suggested_by_name FROM order_items WHERE order_id IN ({marks}) ORDER BY id", chunk):
+                items.setdefault(r.pop("order_id"), []).append(r)
+            for r in rows(f"SELECT order_id,status,created_at FROM order_events WHERE order_id IN ({marks}) ORDER BY id", chunk):
+                events.setdefault(r.pop("order_id"), []).append(r)
+        driver_ids = tuple(sorted({o["driver_id"] for o in found if o.get("driver_id")}))
+        if driver_ids:
+            drivers = {r["id"]: r["name"] for r in rows(f"SELECT id,name FROM drivers WHERE id IN ({','.join('?' * len(driver_ids))})", driver_ids)}
+        g.order_prefetch = {"items": items, "events": events, "drivers": drivers}
+
+    def customer_counts(store_id, found):
+        """Quantos pedidos cada cliente da lista já fez na loja (sai na notinha), só para os telefones da lista."""
+        counts = {}
+        phones = sorted({o["phone"] for o in found if o["phone"] not in ("", "00000000000")})
+        for start in range(0, len(phones), 200):
+            chunk = phones[start:start + 200]
+            counts.update({r["phone"]: r["total"] for r in rows(
+                f"SELECT phone,COUNT(*) AS total FROM orders WHERE store_id=? AND status!='cancelled' AND phone IN ({','.join('?' * len(chunk))}) GROUP BY phone",
+                (store_id, *chunk))})
+        return counts
 
     @app.teardown_appcontext
     def close_db(error=None):
@@ -1575,14 +1604,17 @@ def create_app(test_config=None):
             sql += " AND status=?"
             params.append(status)
         else:
+            # Sem filtro: os em andamento e os das últimas 24 h. O histórico completo vem pelos filtros
+            # Concluídos/Cancelados; trazer 30 dias a cada recarga do painel estourava a cota do banco.
             sql += " AND (status NOT IN ('completed','cancelled') OR created_at>=?)"
-            params.append((datetime.now(timezone.utc) - timedelta(days=30)).isoformat(timespec="seconds"))
+            params.append((datetime.now(timezone.utc) - timedelta(hours=24)).isoformat(timespec="seconds"))
         if g.store["motoja_url"]:
             app.extensions["motoja_refresh"](g.store["id"])
         found=rows(sql + ' ORDER BY id DESC LIMIT 500',params)
         g.receipt_balances=receipt_state(db(),g.store['id'],found)[0]
         # Quantos pedidos cada cliente já fez na loja: sai na notinha ("3 pedidos").
-        g.customer_counts={r['phone']:r['total'] for r in rows("SELECT phone,COUNT(*) AS total FROM orders WHERE store_id=? AND status!='cancelled' AND phone NOT IN ('','00000000000') GROUP BY phone",(g.store['id'],))}
+        g.customer_counts=customer_counts(g.store['id'],found)
+        prefetch_orders(found)
         return jsonify(orders=[order_dict(o) for o in found])
 
     @app.patch("/api/admin/orders/<int:oid>")

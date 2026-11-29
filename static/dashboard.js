@@ -40,6 +40,10 @@ function updateStoreButton(){const b=$('#store-toggle');const paused=store.billi
 const days=['Segunda','Terça','Quarta','Quinta','Sexta','Sábado','Domingo'];
 let seen=null,motojaSeen=null,watchTimer,audio,journalWarning=false,printSeen=null,watchBusy=false;
 let alarmTimer=null,alarmOrders=[];
+// Painel escondido (outra aba ou janela minimizada) não recarrega a lista; ao voltar, recarrega na hora.
+// O aviso de pedido novo (watchOrders) continua rodando escondido. Resumos de vendas valem 1 minuto.
+let staleWhileHidden=false,summaryCache=null;
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&staleWhileHidden&&['overview','orders','kitchen'].includes(tab)){staleWhileHidden=false;switchTab(tab,true);}});
 const soundOn=()=>{try{return localStorage.getItem('sca.sound')!=='0';}catch{return true;}};
 function unlockAudio(){try{audio=audio||new (window.AudioContext||window.webkitAudioContext)();audio.resume();}catch{}}
 function chime(){
@@ -634,14 +638,17 @@ async function switchTab(next,quiet=false){
   if(!quiet)$('#dashboard-content').innerHTML='<div class="loading small-loading">Carregando…</div>';
   try{
     if(tab==='overview'||tab==='orders'||tab==='kitchen'){
-      const [result,team,today,week]=await Promise.all([api('/api/admin/orders'),api('/api/admin/drivers'),tab==='overview'?api('/api/admin/summary?days=1'):null,tab==='overview'?api('/api/admin/summary?days=7'):null]);
+      // Estas telas só mostram pedidos em andamento; o histórico vem pelos filtros de Pedidos.
+      const fresh=!quiet||!summaryCache||Date.now()-summaryCache.at>60000;
+      const [result,team,today,week]=await Promise.all([api('/api/admin/orders?status=active'),api('/api/admin/drivers'),tab==='overview'&&fresh?api('/api/admin/summary?days=1'):null,tab==='overview'&&fresh?api('/api/admin/summary?days=7'):null]);
       if(v!==generation)return;orders=result.orders;drivers=team.drivers;
-      if(tab==='overview')overview(today,week);else if(tab==='kitchen')kitchenPage();else ordersPage();
-      timer=setTimeout(()=>{if(!document.hidden)switchTab(tab,true);else timer=setTimeout(()=>switchTab(tab,true),12000);},12000);
+      if(tab==='overview'&&fresh)summaryCache={at:Date.now(),today,week};
+      if(tab==='overview')overview(summaryCache.today,summaryCache.week);else if(tab==='kitchen')kitchenPage();else ordersPage();
+      staleWhileHidden=false;timer=setTimeout(()=>{if(!document.hidden)switchTab(tab,true);else staleWhileHidden=true;},12000);
     }else if(tab==='products'){
       const result=await api('/api/admin/products');if(v!==generation)return;products=result.products;categories=result.categories;productsPage();
     }else if(tab==='drivers'){
-      const [result,team]=await Promise.all([api('/api/admin/orders'),api('/api/admin/drivers')]);if(v!==generation)return;orders=result.orders;drivers=team.drivers;driversPage();
+      const [result,team]=await Promise.all([api('/api/admin/orders?status=active'),api('/api/admin/drivers')]);if(v!==generation)return;orders=result.orders;drivers=team.drivers;driversPage();
     }else if(tab==='sales'){
       const summary=await api('/api/admin/summary?days='+period);if(v!==generation)return;salesPage(summary);
     }else if(tab==='receivables'){await receivablesPage($('#dashboard-content'));}
@@ -711,7 +718,7 @@ function ordersPage(){
   $$('[data-filter]').forEach(b=>b.onclick=async()=>{
     filter=b.dataset.filter;$$('[data-filter]').forEach(x=>x.classList.toggle('active',x===b));
     if(filter!=='active'){try{orders=(await api('/api/admin/orders?status='+filter)).orders;clearTimeout(timer);}catch(e){toast(e.message);}}
-    else orders=(await api('/api/admin/orders')).orders;
+    else orders=(await api('/api/admin/orders?status=active')).orders;
     show();
   });$('#order-search').oninput=show;bindOrderButtons();
 }

@@ -184,10 +184,18 @@ def register_print_agent(app, helpers):
                      (state_key(sid), json.dumps(value, separators=(",", ":"))))
 
     def eligible(conn, store):
+        # O agente pergunta a cada poucos segundos: aqui só os números dos pedidos (o pedido inteiro só
+        # para o que falta imprimir), senão cada pergunta baixava todos os pedidos das últimas horas.
         since = (datetime.now(timezone.utc) - timedelta(hours=WINDOW_HOURS)).isoformat(timespec="seconds")
-        rows = conn.execute("""SELECT * FROM orders WHERE store_id=? AND created_at>=?
+        rows = conn.execute("""SELECT id,payment,paid,total FROM orders WHERE store_id=? AND created_at>=?
             AND status IN ('preparing','ready','delivering','completed') ORDER BY id LIMIT 200""", (store["id"], since)).fetchall()
-        return [r for r in rows if r["payment"] not in ("pix_online", "card_online") or r["paid"] or r["total"] == 0]
+        return [r["id"] for r in rows if r["payment"] not in ("pix_online", "card_online") or r["paid"] or r["total"] == 0]
+
+    def full_orders(conn, store, ids):
+        if not ids:
+            return []
+        return conn.execute(f"SELECT * FROM orders WHERE store_id=? AND id IN ({','.join('?' * len(ids))}) ORDER BY id",
+                            (store["id"], *ids)).fetchall()
 
     def scoped():
         if "print:jobs" not in json.loads(g.api_key["scopes"]):
@@ -205,18 +213,18 @@ def register_print_agent(app, helpers):
         cols, store = columns(), g.store
         zone = ZoneInfo(store["timezone"] or "America/Sao_Paulo")
         with h.transaction() as conn:
-            orders = eligible(conn, store)
+            ids = eligible(conn, store)
             state = read_state(conn, store["id"])
             stamp = h.now()
             if state is None:
                 # Primeira vez: o que já existia não é impresso.
-                write_state(conn, store["id"], {"seen": stamp, "printed": [o["id"] for o in orders][-KEEP:]})
+                write_state(conn, store["id"], {"seen": stamp, "printed": ids[-KEEP:]})
                 orders = []
             else:
                 if state.get("seen", "") < (datetime.now(timezone.utc) - timedelta(seconds=20)).isoformat(timespec="seconds"):
                     write_state(conn, store["id"], {**state, "seen": stamp})
                 done = set(state.get("printed", []))
-                orders = [o for o in orders if o["id"] not in done][:10]
+                orders = full_orders(conn, store, [i for i in ids if i not in done][:10])
             balances = receipt_state(conn, store["id"], orders)[0] if orders else {}
             jobs = []
             printed = datetime.now(zone).strftime("%d/%m/%Y %H:%M")
