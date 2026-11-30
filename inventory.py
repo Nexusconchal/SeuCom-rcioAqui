@@ -33,7 +33,8 @@ def option_availability(product,recipes):
             lines=recipes.get((product['id'],option['id']),[])
             capacity,_=recipe_info(lines)
             if lines and group and group.get('recipe_share'):
-                capacity=min(i['stock']*group['max']//i['quantity'] if i['active'] else 0 for i in lines)
+                share=max(1,min(group['max'],sum(o.get('max_quantity',1) for o in group['options'])))
+                capacity=min(i['stock']*share//i['quantity'] if i['active'] else 0 for i in lines)
             option['available']=capacity!=0
             option['capacity']=capacity
     return product

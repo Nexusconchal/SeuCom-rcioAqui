@@ -397,6 +397,10 @@ def create_app(test_config=None):
             result.append({"name": name, "fee": integer(zone, "fee", maximum=100_000)})
         return result
 
+    def group_max(group):
+        """Quantas escolhas o cliente pode fazer: o máximo do lojista, sem passar do que há de opções."""
+        return max(1, min(int(group.get("max") or 1), sum(int(o.get("max_quantity") or 1) for o in group.get("options") or [])))
+
     def product_dict(product, private=False):
         value = dict(product)
         value["extras"] = json.loads(value["extras"])
@@ -410,6 +414,7 @@ def create_app(test_config=None):
             value["extras"] = [{k:v for k,v in x.items() if k!='unit_cost'} for x in value["extras"]]
             for group in value["option_groups"]:
                 group["options"] = [{k:v for k,v in x.items() if k!='unit_cost'} for x in group["options"]]
+                group["max"] = group_max(group)
         return value
 
     def choose_options(product, selected):
@@ -437,9 +442,10 @@ def create_app(test_config=None):
                 chosen.append(option)
         for group in groups:
             picked = [available[x][1] for x in selected if available[x][0] is group]
-            if not group["min"] <= len(picked) <= group["max"]:
-                need = (f"escolha {group['min']}" if group["min"] == group["max"] else
-                        f"escolha de {group['min']} a {group['max']}" if group["min"] else f"escolha até {group['max']}")
+            limit = group_max(group)
+            if not group["min"] <= len(picked) <= limit:
+                need = (f"escolha {group['min']}" if group["min"] == limit else
+                        f"escolha de {group['min']} a {limit}" if group["min"] else f"escolha até {limit}")
                 abort(400, description=f"{product['name']}: {need} em {group['name']}.")
             if picked and group["pricing"] == "max":
                 top = max(picked, key=lambda o: o["price"])
@@ -1539,7 +1545,9 @@ def create_app(test_config=None):
                 clean.append({"id": oid, "name": text(option, "name", 1, 80), "price": integer(option, "price"),
                               "max_quantity": integer(option, 'max_quantity', default=1, minimum=1, maximum=30),
                               "unit_cost": None if option.get("unit_cost") is None else integer(option, "unit_cost")})
-            clean_groups.append({"id": gid, "name": gname, "min": low, "max": min(high, sum(o["max_quantity"] for o in clean)), "pricing": pricing, "recipe_share":recipe_share(group, gname), "options": clean})
+            # Guarda o máximo escolhido pelo lojista. Se hoje houver menos opções, o cliente vê o limite das
+            # opções (group_max), mas amanhã, com mais opções, o máximo volta sozinho.
+            clean_groups.append({"id": gid, "name": gname, "min": low, "max": high, "pricing": pricing, "recipe_share":recipe_share(group, gname), "options": clean})
         required = any(g["min"] > 0 for g in clean_groups)
         return (category, text(value, "name", 2, 120), text(value, "description", 0, 500),
                 integer(value, "price", minimum=0 if required else 1), image_url(value.get("image", "")), boolean(value, "active", True),
