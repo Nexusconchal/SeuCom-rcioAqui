@@ -92,7 +92,8 @@ export function field(name,label,value='',type='text',attrs=''){
 }
 
 // Escolhas do produto (variações e complementos). O servidor confere tudo de novo.
-const groupsOf = p => p.option_groups || [];
+// Limite do cliente: o máximo do lojista, sem passar do número de opções do dia.
+const groupsOf = p => (p.option_groups || []).map(g=>({...g,max:Math.max(1,Math.min(Number(g.max)||1,g.options.reduce((s,o)=>s+(o.max_quantity||1),0)))}));
 
 export function optionPrice(p, ids){
   let price=p.price;const count=id=>ids.filter(x=>x===id).length;

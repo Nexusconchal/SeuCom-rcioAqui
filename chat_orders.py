@@ -30,7 +30,9 @@ def cash(value):
 
 
 def groups(product):
-    result = list(product.get('option_groups') or [])
+    # Limite do cliente: o máximo do lojista, sem passar do número de opções do dia.
+    result = [{**g, 'max': max(1, min(int(g.get('max') or 1), sum(o.get('max_quantity', 1) for o in g.get('options') or [])))}
+              for g in product.get('option_groups') or []]
     extras = product.get('extras') or []
     if extras:
         result.append({'name': 'Adicionais', 'min': 0, 'max': sum(o.get('max_quantity', 1) for o in extras), 'options': extras})
