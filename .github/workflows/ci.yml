@@ -33,6 +33,7 @@ jobs:
           node --check static/recovery.js
           node --check static/reliability.js
           node --check static/print-journal.js
+          node --check static/printers.js
           node --check static/printing.js
           node --check static/search.js
           node --check static/quick-navigation.js

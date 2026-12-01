@@ -13,3 +13,22 @@
 .print-installer .form-grid{align-items:end}.print-installer .installer-startup{margin-bottom:17px}.print-installer .steps{margin:6px 0 16px;padding-left:20px;font-size:13px;line-height:1.6}
 .print-installer .printer-count{margin:4px 0 16px}.print-installer .printer-count label{align-items:flex-start;line-height:1.35}
 .agent-status{padding:10px 12px;border-radius:10px;background:#f3f5f1;font-size:13px;margin:0 0 14px}.agent-status.on{background:#e8f5e4;color:#1f6b3a;font-weight:600}.agent-status.off{background:#fff6e6;color:#8a5a00}
+/* Quadro Impressoras: um cartão por impressora, avisos e o pedido de exemplo dividido */
+.print-printers .pr-status{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;padding:10px 12px;border-radius:10px;margin:0 0 12px;font-size:13px;font-weight:600}
+.print-printers .pr-status.on{background:#e8f5e4;color:#1f6b3a}.print-printers .pr-status.off{background:#fff4e0;color:#7a4b00}
+.print-printers .pr-hint{color:var(--muted);font-size:13px;margin:0 0 10px}.print-printers .pr-list{display:grid;gap:10px;grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr))}
+.print-printers .pr-card{border:1px solid var(--line);border-radius:12px;padding:12px;background:#fff}.print-printers .pr-card.off{background:#f7f7f4}.print-printers .pr-card.off .pr-title b{color:var(--muted)}
+.print-printers .pr-head{display:flex;gap:12px;align-items:center}.print-printers .pr-title{display:grid;min-width:0}.print-printers .pr-title b{font-size:15px}.print-printers .pr-title small{color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+.print-printers .pr-on{display:grid;justify-items:center;gap:2px;font-size:11px;font-weight:700;color:var(--muted);min-width:62px}.print-printers .pr-on input{width:20px;height:20px;accent-color:#1f6b3a}
+.print-printers .pr-body{display:grid;gap:10px;margin-top:10px}.print-printers .pr-field{display:grid;gap:4px;font-weight:600;font-size:13px}
+.print-printers .pr-what,.print-printers .pr-modes{border:0;padding:0;margin:0;display:grid;gap:6px}.print-printers legend{font-weight:700;font-size:13px;margin-bottom:4px;padding:0}
+.print-printers .pr-choice{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:8px 10px;border-radius:10px;background:#f6f7f3;font-size:13px}.print-printers .pr-choice small{display:block;color:var(--muted);font-size:12px;font-weight:400}
+.print-printers .pr-sections{display:grid;gap:6px;padding:8px 10px;margin-left:10px;border-left:3px solid #f2b56b}.print-printers .pr-radio{display:flex;gap:8px;align-items:center;font-size:13px}
+.print-printers .pr-chips,.print-printers .pr-sim-modes,.print-printers .pr-modes{display:flex;flex-wrap:wrap;gap:6px}
+.print-printers .pr-chip{display:inline-flex;gap:6px;align-items:center;padding:6px 10px;border-radius:999px;border:1px solid var(--line);background:#fff;font-size:12px;cursor:pointer;color:inherit}
+.print-printers .pr-chip.active{background:var(--ink);color:#fff;border-color:var(--ink)}.print-printers .pr-chip small{color:var(--muted)}
+.print-printers .pr-foot{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between}.print-printers .pr-foot label{display:flex;gap:6px;align-items:center;font-weight:600;font-size:13px}
+.print-printers .pr-warn{display:grid;gap:4px;margin:10px 0}.print-printers .pr-warn p{margin:0;padding:8px 10px;border-radius:10px;background:#fff4e0;color:#7a4b00;font-weight:600;font-size:13px}
+.print-printers .pr-sim{margin-top:12px;padding:12px;border-radius:12px;background:#f3f5f1}.print-printers .pr-sim h3{margin:0 0 8px;font-size:15px}.print-printers .pr-order{font-size:12px;color:var(--muted);margin:8px 0}
+.print-printers .pr-plan{margin:0;padding:0;list-style:none;display:grid;gap:6px}.print-printers .pr-plan li{display:grid;gap:2px;padding:8px 10px;border-radius:10px;background:#fff;font-size:13px}
+.print-printers .pr-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}.print-printers .btn.danger{color:#b42318}

@@ -15,6 +15,7 @@ import { operationsPage } from './operations.js';
 import { inventoryPage } from './inventory.js';
 import { $, $$, icon, brand, money, esc, image, api, auth, useTimeZone, modal, closeModal, bindForm, empty, toast, pay, date, attachFallbacks, copy, cents, field, moneyInput, statuses } from './ui.js';
 import { openImageBank } from './image-bank.js';
+import { printersSection, bindPrinters } from './printers.js';
 let store, products=[], categories=[], drivers=[], orders=[], tab='overview', period=7, timer, generation=0, role='owner', roleLabel='Dono';
 const ROLE_TABS={kitchen:['kitchen','orders','settings','printing','support'],cashier:['overview','pos','cash','dining','reports','inbox','deliverymap','orders','kitchen','customers','drivers','sales','settings','printing','support'],manager:null,owner:null};
 export async function renderDashboard(){
@@ -362,68 +363,107 @@ async function bindPrintAgent(){
     }catch(err){toast(err.message);}finally{button.disabled=false;}
   };
 }
-// Agente do Windows: PowerShell que imprime direto pela impressora (System.Drawing), sem navegador. Só ASCII no código.
+// Agente do Windows (versão 2): PowerShell que imprime direto pela impressora (System.Drawing), sem navegador.
+// Conta ao servidor as impressoras do computador e imprime cada notinha na impressora que o painel mandou.
+// Só ASCII no código (o console do Windows não gosta de acento).
+const AGENT_PS=String.raw`$ErrorActionPreference='Stop'
+[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
+Add-Type -AssemblyName System.Drawing
+# Cada via e um documento separado: a impressora termica corta o papel no fim de cada uma.
+# $width = letras por linha da bobina desta impressora (32 = 58 mm, 42 = 80 mm).
+function Send-ToPrinter($printer,$lines,$width){
+  if(-not $width){$width=$Cols}
+  $doc=New-Object System.Drawing.Printing.PrintDocument
+  $doc.PrinterSettings.PrinterName=$printer
+  if(-not $doc.PrinterSettings.IsValid){throw ('Impressora nao encontrada: '+$printer)}
+  $doc.DocumentName='SeuComercioAqui'
+  $doc.DefaultPageSettings.Margins=New-Object System.Drawing.Printing.Margins(6,6,6,6)
+  $script:queue=@($lines); $script:pos=0; $script:pcols=[int]$width
+  $doc.add_PrintPage({
+    param($s,$e)
+    $g=$e.Graphics; $area=$e.MarginBounds; $size=11.0
+    while($size -gt 5){$f=New-Object System.Drawing.Font('Consolas',[single]$size); $w=$g.MeasureString(('M'*$script:pcols),$f).Width; $f.Dispose(); if($w -le $area.Width){break}; $size-=0.5}
+    $y=[single]$area.Top
+    while($script:pos -lt $script:queue.Count){
+      $l=$script:queue[$script:pos]
+      $style=[System.Drawing.FontStyle]::Regular; if($l.b){$style=[System.Drawing.FontStyle]::Bold}
+      $fs=$size; if($l.s){$fs=$size*1.4}
+      $font=New-Object System.Drawing.Font('Consolas',[single]$fs,$style)
+      $h=$font.GetHeight($g)
+      if(($y+$h) -gt $area.Bottom -and $y -gt $area.Top){$font.Dispose(); $e.HasMorePages=$true; return}
+      $text=[string]$l.t; $x=[single]$area.Left
+      if($l.c){$text=$text.Trim(); $tw=$g.MeasureString($text,$font).Width; $x=[single]($area.Left+[Math]::Max(0,($area.Width-$tw)/2))}
+      $g.DrawString($text,$font,[System.Drawing.Brushes]::Black,$x,$y)
+      $y+=$h; $font.Dispose(); $script:pos++
+    }
+    $e.HasMorePages=$false
+  })
+  $doc.Print(); $doc.Dispose()
+}
+function Line($t,$b,$c,$big){[pscustomobject]@{t=$t;b=$b;c=$c;s=$big}}
+# Impressoras do computador. As de mentira (PDF, XPS, fax, acesso remoto) ficam de fora; as de notinha sao
+# reconhecidas pelo nome ou pelo driver. Bobina de 58 mm quando o nome ou o driver fala em 58.
+function Find-Printers{
+  $virtual='PDF|XPS|OneNote|Fax|Send ?To|Enviar para|AnyDesk|Microsoft Print|Adobe|Foxit|CutePDF|Nitro|Snagit|Remote|Redirec|TeamViewer|Zoom'
+  $thermal='MP-? ?[0-9]|Bematech|Elgin|\bi[79]\b|TM-?[TMU][0-9]|Epson TM|Daruma|DR-?[0-9]|Tanca|Knup|Sweda|Jetway|Control ?iD|Gertec|Diebold|Bixolon|SRP-|Star TSP|TSP[0-9]|POS|58 ?mm|80 ?mm|T.rmica|Thermal|Receipt|XP-?[0-9]|Generic.*Text|Texto'
+  $common='Canon|PIXMA|LaserJet|DeskJet|OfficeJet|Brother|EcoTank|Samsung|Lexmark|Kyocera|Ricoh|Xerox'
+  $out=@()
+  foreach($p in @(Get-Printer | Sort-Object Name)){
+    $all=([string]$p.Name)+' '+([string]$p.DriverName)
+    if($all -match $virtual){continue}
+    $paper=80; if($all -match '(^|[^0-9])58([^0-9]|$)'){$paper=58}
+    $out+=[pscustomobject]@{name=[string]$p.Name;driver=[string]$p.DriverName;port=[string]$p.PortName;thermal=[bool]($all -match $thermal -and $all -notmatch $common);paper=$paper}
+  }
+  return $out
+}
+#LOOP#
+$Dir=Split-Path -Parent $MyInvocation.MyCommand.Path
+$Log=Join-Path $Dir 'agente-impressao.log'
+function Write-Log($m){try{Add-Content -LiteralPath $Log -Value ((Get-Date -Format 'yyyy-MM-dd HH:mm:ss')+' '+$m)}catch{}}
+$created=$false; $mutex=New-Object System.Threading.Mutex($true,'SeuComercioAquiAgenteImpressao',[ref]$created)
+if(-not $created){exit}
+Write-Log ('Agente iniciado (versao 2). Principal: '+$Counter)
+$headers=@{Authorization=('Bearer '+$Key)}
+# Conta ao servidor quais impressoras este computador tem: o lojista escolhe no painel o que cada uma imprime.
+function Send-Hello{
+  $list=@(); try{$list=@(Find-Printers)}catch{Write-Log ('Nao consegui listar as impressoras: '+$_.Exception.Message)}
+  $body=ConvertTo-Json @{counter=$Counter;kitchen=$Kitchen;kitchen_copy=[bool]$KitchenCopy;cols=$Cols;version='2';printers=$list} -Compress -Depth 4
+  Invoke-RestMethod -Method Post -Uri ($Server+'/api/v1/print/hello') -Headers $headers -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body)) -TimeoutSec 25 | Out-Null
+  $script:lastHello=Get-Date
+}
+$lastHello=(Get-Date).AddHours(-1)
+try{Send-Hello}catch{Write-Log ('Sem conexao ao ligar: '+$_.Exception.Message)}
+$done=@{}
+while($true){
+  try{
+    $r=Invoke-RestMethod -Uri ($Server+'/api/v1/print/jobs?v=2&cols='+$Cols) -Headers $headers -TimeoutSec 25
+    if($r.scan -or ((Get-Date)-$lastHello).TotalMinutes -ge 10){try{Send-Hello}catch{Write-Log ('Nao consegui avisar as impressoras: '+$_.Exception.Message)}}
+    foreach($j in @($r.jobs)){
+      try{
+        if(-not $done.ContainsKey([string]$j.id)){
+          # Cada notinha diz em qual impressora sai. Se ela sumiu ou nao responde, sai na principal com o aviso.
+          foreach($t in @($j.tickets)){
+            $p=[string]$t.printer; if(-not $p){$p=$Counter}
+            $w=$Cols; if($t.cols){$w=[int]$t.cols}
+            try{Send-ToPrinter $p $t.lines $w}
+            catch{
+              if($p -eq $Counter){throw}
+              Write-Log ('A impressora '+$p+' nao imprimiu ('+$_.Exception.Message+'). Saiu na principal.')
+              Send-ToPrinter $Counter (@((Line ('ERA PARA A IMPRESSORA: '+$p) $true $false $false),(Line 'Ela nao respondeu. Confira se esta ligada.' $false $false $false))+@($t.lines)) $Cols
+            }
+          }
+          $done[[string]$j.id]=$true
+          Write-Log ('Pedido '+$j.number+' impresso')
+        }
+        $doneUrl='/api/v1/print/jobs/'+$j.id+'/done'; if($j.done){$doneUrl=[string]$j.done}
+        Invoke-RestMethod -Method Post -Uri ($Server+$doneUrl) -Headers $headers -TimeoutSec 25 | Out-Null
+      }catch{Write-Log ('Erro no pedido '+$j.number+': '+$_.Exception.Message); Start-Sleep -Seconds 10}
+    }
+  }catch{Write-Log ('Sem conexao: '+$_.Exception.Message); Start-Sleep -Seconds 10}
+  Start-Sleep -Seconds 4
+}`;
 function agentScript(){
-  return [
-    "$ErrorActionPreference='Stop'",
-    "[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12",
-    "Add-Type -AssemblyName System.Drawing",
-    "function Send-ToPrinter($printer,$lines){",
-    "  $doc=New-Object System.Drawing.Printing.PrintDocument",
-    "  $doc.PrinterSettings.PrinterName=$printer",
-    "  if(-not $doc.PrinterSettings.IsValid){throw ('Impressora nao encontrada: '+$printer)}",
-    "  $doc.DocumentName='SeuComercioAqui'",
-    "  $doc.DefaultPageSettings.Margins=New-Object System.Drawing.Printing.Margins(6,6,6,6)",
-    "  $script:queue=@($lines); $script:pos=0",
-    "  $doc.add_PrintPage({",
-    "    param($s,$e)",
-    "    $g=$e.Graphics; $area=$e.MarginBounds; $size=11.0",
-    "    while($size -gt 5){$f=New-Object System.Drawing.Font('Consolas',[single]$size); $w=$g.MeasureString(('M'*$script:Cols),$f).Width; $f.Dispose(); if($w -le $area.Width){break}; $size-=0.5}",
-    "    $y=[single]$area.Top",
-    "    while($script:pos -lt $script:queue.Count){",
-    "      $l=$script:queue[$script:pos]",
-    "      $style=[System.Drawing.FontStyle]::Regular; if($l.b){$style=[System.Drawing.FontStyle]::Bold}",
-    "      $fs=$size; if($l.s){$fs=$size*1.4}",
-    "      $font=New-Object System.Drawing.Font('Consolas',[single]$fs,$style)",
-    "      $h=$font.GetHeight($g)",
-    "      if(($y+$h) -gt $area.Bottom -and $y -gt $area.Top){$font.Dispose(); $e.HasMorePages=$true; return}",
-    "      $text=[string]$l.t; $x=[single]$area.Left",
-    "      if($l.c){$text=$text.Trim(); $tw=$g.MeasureString($text,$font).Width; $x=[single]($area.Left+[Math]::Max(0,($area.Width-$tw)/2))}",
-    "      $g.DrawString($text,$font,[System.Drawing.Brushes]::Black,$x,$y)",
-    "      $y+=$h; $font.Dispose(); $script:pos++",
-    "    }",
-    "    $e.HasMorePages=$false",
-    "  })",
-    "  $doc.Print(); $doc.Dispose()",
-    "}",
-    "function Line($t,$b,$c,$big){[pscustomobject]@{t=$t;b=$b;c=$c;s=$big}}",
-    "#LOOP#",
-    "$Dir=Split-Path -Parent $MyInvocation.MyCommand.Path",
-    "$Log=Join-Path $Dir 'agente-impressao.log'",
-    "function Write-Log($m){try{Add-Content -LiteralPath $Log -Value ((Get-Date -Format 'yyyy-MM-dd HH:mm:ss')+' '+$m)}catch{}}",
-    "$created=$false; $mutex=New-Object System.Threading.Mutex($true,'SeuComercioAquiAgenteImpressao',[ref]$created)",
-    "if(-not $created){exit}",
-    "Write-Log 'Agente iniciado'",
-    "$headers=@{Authorization=('Bearer '+$Key)}",
-    "$done=@{}",
-    "while($true){",
-    "  try{",
-    "    $r=Invoke-RestMethod -Uri ($Server+'/api/v1/print/jobs?cols='+$Cols) -Headers $headers -TimeoutSec 25",
-    "    foreach($j in @($r.jobs)){",
-    "      try{",
-    "        if(-not $done.ContainsKey([string]$j.id)){",
-    "          Send-ToPrinter $Counter $j.counter",
-    "          if($KitchenCopy){$kp=$Counter; if($Kitchen){$kp=$Kitchen}; Send-ToPrinter $kp $j.kitchen}",
-    "          $done[[string]$j.id]=$true",
-    "          Write-Log ('Pedido '+$j.number+' impresso')",
-    "        }",
-    "        Invoke-RestMethod -Method Post -Uri ($Server+'/api/v1/print/jobs/'+$j.id+'/done') -Headers $headers -TimeoutSec 25 | Out-Null",
-    "      }catch{Write-Log ('Erro no pedido '+$j.number+': '+$_.Exception.Message); Start-Sleep -Seconds 10}",
-    "    }",
-    "  }catch{Write-Log ('Sem conexao: '+$_.Exception.Message); Start-Sleep -Seconds 10}",
-    "  Start-Sleep -Seconds 4",
-    "}"
-  ].join('\r\n');
+  return AGENT_PS.split('\n').join('\r\n');
 }
 function agentInstaller({token,pattern,kitchen,cols,kitchenCopy}){
   const ps=s=>String(s).replace(/'/g,"''");
@@ -467,7 +507,9 @@ function agentInstaller({token,pattern,kitchen,cols,kitchenCopy}){
     "$link=$shell.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Startup')) 'SeuComercioAqui - agente de impressao.lnk')); $link.TargetPath=$ps; $link.Arguments=$args2; $link.WindowStyle=7; $link.Description='Imprime os pedidos do SeuComercioAqui'; $link.Save()",
     "Start-Process -FilePath $ps -ArgumentList $args2 -WindowStyle Hidden",
     "Write-Host ''","Write-Host 'Pronto! O agente de impressao esta ligado e vai ligar sozinho com o Windows.' -ForegroundColor Green",
-    "Write-Host 'Cada pedido aceito vai sair sozinho na impressora, sem abrir janela. Pode fechar esta tela.'"
+    "Write-Host 'Cada pedido aceito vai sair sozinho na impressora, sem abrir janela.'",
+    "Write-Host 'Tem mais impressoras (lanche, pizza, entregador...)? Escolha o que cada uma imprime no painel: Imprimir notinha > Impressoras.'",
+    "Write-Host 'Pode fechar esta tela.'"
   ].join('\r\n');
   return '@echo off\r\ntitle Instalar agente de impressao - SeuComercioAqui\r\npowershell -NoProfile -ExecutionPolicy Bypass -Command "$t=[IO.File]::ReadAllText(\'%~f0\');iex ($t.Substring($t.LastIndexOf([string][char]35+\'PS\'+[char]35)+4))"\r\necho.\r\npause\r\nexit /b\r\n#PS#\r\n'+code+'\r\n';
 }
@@ -509,7 +551,7 @@ function printPanel(){
       '<h3>Notinha de pedido e outros equipamentos</h3><p class="muted">Esta impressão é um comprovante de pedido, sem emissão de NFC-e/NF-e. Impressoras fiscais ECF, etiquetadoras, conexões apenas por comandos e impressoras embutidas em maquininhas precisam de integração específica. Android e iPhone dependem do serviço de impressão disponível no aparelho e do suporte do modelo.</p></details></section>';
   return '<section class="workspace-hero"><div class="workspace-hero-copy"><span class="workspace-kicker">DO PEDIDO AO PAPEL</span><h2>Uma notinha clara.<br>Uma operação mais leve.</h2><p>Ajuste o papel, confira a leitura e deixe cada pedido pronto para a cozinha ou para a entrega.</p><div class="workspace-hero-actions"><button type="button" class="btn" id="print-test">'+icon('print')+' Imprimir teste</button><button type="button" class="btn secondary" id="print-preview">'+icon('eye')+' Ver prévia</button></div><div class="workspace-summary"><span>'+icon('print')+' <span id="print-paper-summary">'+esc(printProfiles[paperWidth()].label)+'</span></span><span>'+icon('clock')+' <span id="print-auto-summary">'+(autoPrint()?'Impressão automática ligada':'Impressão manual')+'</span></span></div></div><div class="print-hero-symbol" aria-hidden="true">'+icon('print')+'<span>Feito para o seu caixa</span></div></section>'+
     '<div class="print-workspace">'+settings+'<aside class="print-preview-panel"><span class="eyebrow">PRÉVIA AO VIVO</span><h3>Como sua notinha vai sair</h3><p class="muted">Um pedido de exemplo, com os ajustes deste aparelho.</p><div class="print-preview-stage" tabindex="0" aria-label="Prévia da notinha com rolagem"><div id="print-live-sheet"></div></div><p class="print-preview-caption">'+icon('eye')+' A prévia acompanha o papel e o tamanho das letras.</p><div class="print-guidance"><b>Escolha sua impressora na janela de impressão</b><p>Bematech, Elgin e outras marcas dependem do driver instalado no Windows. Escolha o destino no Chrome ou Edge e confira a escala de 100%.</p></div></aside></div>'+
-    agent+installer+'<section class="panel" id="print-history"></section><div class="print-guidance"><b>Confira antes de atender</b><p>O teste não cria pedidos nem movimenta o caixa. Confira acentos, valores e a linha de 20 mm. A prévia não confirma conexão com a impressora ou saída do papel.</p></div>'+help;
+    agent+printersSection()+installer+'<section class="panel" id="print-history"></section><div class="print-guidance"><b>Confira antes de atender</b><p>O teste não cria pedidos nem movimenta o caixa. Confira acentos, valores e a linha de 20 mm. A prévia não confirma conexão com a impressora ou saída do papel.</p></div>'+help;
 }
 function updatePrintPreview(){
   const sheet=$('#print-live-sheet');if(!sheet)return;
@@ -545,6 +587,7 @@ function bindPrintPanel(){
   $('#print-test').onclick=()=>printTicket(sampleOrder(),'all',true);
   $('#copy-kiosk').onclick=()=>copy($('#kiosk-cmd').textContent);
   bindPrintAgent();
+  bindPrinters();
   $('#printer-pattern').onchange=e=>setPref('printer-pattern',e.target.value.trim()||'MP-');
   $('#printer-pattern-kitchen').onchange=e=>setPref('printer-pattern-kitchen',e.target.value.trim());
   $$('[name=printer-count]').forEach(r=>r.onchange=()=>{const two=r.value==='2'&&r.checked;setPref('printer-count',two?'2':'1');$('#kitchen-pattern-field').hidden=!two;$('#printer-pattern-label').textContent=two?'Impressora do balcão começa com':'A impressora de notinha começa com';});

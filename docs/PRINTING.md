@@ -21,6 +21,20 @@ Em **Imprimir notinha → Agente de impressão**, o lojista escolhe uma ou duas 
 
 O agente consulta `GET /api/v1/print/jobs?cols=N` a cada poucos segundos, imprime com `System.Drawing.Printing.PrintDocument` direto na impressora pelo nome (sem navegador, sem janela) e confirma com `POST /api/v1/print/jobs/<id>/done`. O servidor só entrega pedidos aceitos (preparo em diante) das últimas 6 horas, sem pagamento online pendente, já com as duas notinhas em texto; o primeiro contato marca o que já existia, para não imprimir pedidos antigos. O controle do que já saiu fica em `platform_settings` (`print.agent.<loja>`), sem tabela nova. Enquanto o agente faz contato (90 s), o painel não imprime pelo navegador, para não sair em dobro. O log fica em `agente-impressao.log` ao lado do script.
 
+## Várias impressoras (agente versão 2)
+
+Em **Imprimir notinha → Impressoras**, o lojista usa quantas impressoras quiser (até 30). O agente versão 2 conta ao servidor as impressoras do computador (`POST /api/v1/print/hello`, ao ligar, a cada 10 minutos e quando o painel pede **Procurar de novo**). Para cada impressora o lojista dá um nome, liga ou desliga e escolhe:
+
+- **o que ela imprime:** via completa do caixa, comanda de preparo (todos os itens ou só algumas **categorias do cardápio**, como Lanches, Pizzas, Pastéis) e via do entregador (só nos pedidos de entrega);
+- **quais pedidos:** entrega, retirada e balcão, ou os dois;
+- **o papel:** 80 mm (42 colunas) ou 58 mm (32).
+
+Um pedido com itens de categorias diferentes sai dividido: cada impressora de preparo recebe só os itens dela, com o nome do setor no topo e a linha "Também tem" com o que o pedido tem nos outros setores. Itens de categoria sem impressora de preparo saem numa comanda **OUTROS ITENS** na impressora do caixa. A via do caixa e a do entregador saem inteiras onde o lojista mandar.
+
+`GET /api/v1/print/jobs?v=2` devolve cada notinha com o nome da impressora do Windows (`printer`) e a largura (`cols`). Se a impressora não responder, o agente imprime na principal com o aviso "ERA PARA A IMPRESSORA". Sem nada salvo no quadro, tudo continua como antes: cliente na principal e cozinha na impressora da cozinha. O agente antigo (sem `v=2`) segue recebendo `counter` e `kitchen` como sempre; para dividir, baixe o agente de novo.
+
+O quadro mostra avisos (pedidos sem impressora, categoria sem impressora de preparo, impressora ligada sem nada marcado) e um pedido de exemplo dividido, calculado no servidor (`POST /api/admin/print-setup/preview`). **Imprimir teste** manda uma notinha só para aquela impressora; **Imprimir pedido de teste dividido** manda o exemplo inteiro, com "PEDIDO DE TESTE - NÃO PREPARAR" no topo de cada notinha. A lista fica em `platform_settings` (`print.setup.<loja>`) e os testes em `print.tests.<loja>` (saem em até 10 minutos), sem tabela nova. Testes: `tests/test_print_routing.py`.
+
 ## Configurador do Windows (impressora certa, sem perguntar)
 
 Em **Imprimir notinha → Impressão automática no Windows**, o lojista informa o começo do nome da impressora de notinha (padrão `MP-`) e baixa `Configurar-impressora-notinha.bat`. O arquivo roda um PowerShell embutido, sem permissão de administrador:
